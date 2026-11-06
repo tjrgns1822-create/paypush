@@ -39,6 +39,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("keep_unmatched", false)
         set(v) = sp.edit().putBoolean("keep_unmatched", v).apply()
 
+    /** 리스너가 마지막으로 알림을 받은 시각(ms). 권한은 켜져 있는데 실제로는 못 받는 경우를 잡으려고 둔다. */
+    var lastEventAt: Long
+        get() = sp.getLong("last_event_at", 0)
+        set(v) = sp.edit().putLong("last_event_at", v).apply()
+
     var lastStatus: String
         get() = sp.getString("last_status", "아직 보낸 적 없음").orEmpty()
         set(v) = sp.edit().putString("last_status", v).apply()

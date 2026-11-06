@@ -1,11 +1,13 @@
 package kr.paylog.collector
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -16,6 +18,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 설정 화면 하나. 레이아웃 파일 없이 코드로 그린다. */
 class MainActivity : Activity() {
@@ -39,10 +44,13 @@ class MainActivity : Activity() {
             addView(root)
         })
         build()
+        // 수집이 멈췄을 때 경고 알림을 띄우려면 안드로이드 13부터 알림 권한이 필요하다
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
     override fun onResume() {
         super.onResume()
+        UploadJob.schedulePeriodic(this)
         refresh()
     }
 
@@ -135,9 +143,10 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-            ?.contains(packageName) == true
-        accessStatus.text = if (enabled) "✅ 허용됨" else "❌ 아직 허용 안 됨"
+        val last = prefs.lastEventAt
+        val lastText = if (last == 0L) "아직 없음" else SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date(last))
+        accessStatus.text = (if (Health.listenerEnabled(this)) "✅ 허용됨" else "❌ 아직 허용 안 됨") +
+            "\n마지막으로 알림을 받은 시각: $lastText"
         tokenView.text = prefs.token
         queueStatus.text = "보내지 못하고 기다리는 알림: ${PendingStore.get(this).count()}건\n마지막 결과: ${prefs.lastStatus}"
         renderApps()

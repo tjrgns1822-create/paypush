@@ -67,7 +67,7 @@ object Uploader {
         }
     }
 
-    private fun post(url: String, body: String): JSONObject {
+    fun post(url: String, body: String): JSONObject {
         var conn = open(url).apply {
             requestMethod = "POST"
             doOutput = true

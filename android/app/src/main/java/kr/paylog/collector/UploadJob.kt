@@ -9,11 +9,12 @@ import android.content.Context
 
 /**
  * 인터넷이 연결되면 대기열을 보내는 작업. 실패하면 30초부터 간격을 늘려 가며 다시 시도한다.
- * 6시간마다 한 번 도는 작업도 따로 둬서, 혹시 남은 행이 있으면 보낸다.
+ * 6시간마다 한 번 도는 작업도 따로 둬서, 혹시 남은 행이 있으면 보내고 수집 상태(Health)도 확인한다.
  */
 class UploadJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Thread {
+            if (params.jobId == PERIODIC_ID) Health.check(applicationContext)
             val ok = Uploader.flush(applicationContext)
             jobFinished(params, !ok)
         }.start()

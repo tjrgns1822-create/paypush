@@ -1,6 +1,7 @@
 package kr.paylog.collector
 
 import android.app.Notification
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -22,6 +23,11 @@ class PaymentListenerService : NotificationListenerService() {
         if (PendingStore.get(this).count() > 0) UploadJob.schedule(this)
     }
 
+    // 시스템이 연결을 끊으면 다시 붙여 달라고 요청한다. 권한 자체가 꺼진 경우는 Health가 경고한다.
+    override fun onListenerDisconnected() {
+        requestRebind(ComponentName(this, PaymentListenerService::class.java))
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName
         if (pkg == packageName) return
@@ -29,6 +35,8 @@ class PaymentListenerService : NotificationListenerService() {
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
         val prefs = Prefs(this)
+        val now = System.currentTimeMillis()
+        if (now - prefs.lastEventAt > 10 * 60 * 1000L) prefs.lastEventAt = now
         rememberApp(prefs, pkg)
         if (pkg !in prefs.packages) return
 
