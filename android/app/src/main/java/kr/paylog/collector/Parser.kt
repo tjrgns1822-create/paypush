@@ -28,7 +28,8 @@ object Parser {
     // 결제 전에 오는 안내(할인 예정, 혜택금액, 결제 예정일)도 실제 거래가 아니다. 실제 승인 알림은 따로 온다.
     private val NOT_PAYMENT = Regex(
         """만보기|걸음|걸었|출석\s*체크|행운\s*퀴즈|퀴즈|룰렛|뽑기|이벤트\s*참여|미션|챌린지""" +
-            """|혜택\s*금액|할인되어|할인될|할인\s*예정|예정이에요|예정입니다|예정\s*안내"""
+            """|혜택\s*금액|할인되어|할인될|할인\s*예정|예정이에요|예정입니다|예정\s*안내""" +
+            """|결제\s*예정\s*금액|청구\s*금액|결제\s*예정일"""
     )
 
     // 앞에 있는 규칙이 우선한다. "승인취소"는 취소, "승인거절"은 거절.
@@ -67,6 +68,7 @@ object Parser {
     // 문자·카카오톡처럼 아무 메시지나 오는 앱은 카드사·은행 이름이 있어야 결제 알림으로 본다
     private val BRAND = Regex("""카드|체크|은행|뱅크|Bank|BANK|페이|Pay|농협|신협|새마을|우체국|저축|증권|상품권|\[(?:KB|NH|IBK|SC|BNK|DGB|MG)\]""")
 
+    private val LABELED_MERCHANT = Regex("""(?:사용처|가맹점명?)\s*:?\s*([^\n]+)""")
     private val VOUCHER_LINE = Regex("""^(.+?)\s+$NUM\s*원\s*\|\s*잔액""", RegexOption.MULTILINE)
     private val CARD_KIND = Regex("""신용|체크|선불""")
     private val STOP = Regex("""누적|잔액|잔고|이용\s*가능|\n""")
@@ -151,6 +153,8 @@ object Parser {
 
     /** 카드 문자는 보통 "날짜 시각 가맹점" 순서라서 시각 뒤를 먼저 본다. */
     private fun merchantOf(full: String, time: MatchResult?): String {
+        // 카드 문자 중 항목별로 적힌 형식: "사용처 가게 이름"
+        LABELED_MERCHANT.find(full)?.let { m -> clean(m.groupValues[1]).let { if (it.isNotEmpty()) return it } }
         // chak: "가게 이름 9,000원 | 잔액 50,000원"
         VOUCHER_LINE.find(full)?.let { m -> clean(m.groupValues[1]).let { if (it.isNotEmpty()) return it } }
         // 하나카드: "가맹점 / 신용(일시불,1*2*) / 10.15 09:05 / 누적…"

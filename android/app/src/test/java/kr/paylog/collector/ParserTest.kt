@@ -138,6 +138,18 @@ class ParserTest {
         assertTrue(p.merchant.startsWith("쿠팡"))
     }
 
+    @Test fun 형식_하나카드_항목별_문자() {
+        val p = Parser.parse("하나카드", "[Web발신] 금액 12,300원\n카드 하나1*2*\n손님명 홍*동\n거래종류 신용\n거래구분 일시불\n사용처 쿠팡(쿠페이)\n거래시간 10/15 09:05\n누적금액 300,000원", strict = true)!!
+        assertTrue(p.matched)
+        assertEquals(12300.0, p.amount)
+        assertTrue(p.merchant.startsWith("쿠팡"))
+        assertEquals("10/15 09:05", p.txTime)
+    }
+
+    @Test fun 결제예정금액_안내는_버림() {
+        assertNull(Parser.parse("하나카드 결제예정금액", "홍*동 님 11월 15일 결제예정금액은 300,000원 입니다."))
+    }
+
     @Test fun 누적금액은_결제금액이_아님() {
         val p = Parser.parse("", "롯데카드 승인 누적 300,000원 7,700원 10/28 12:00 맘스터치")!!
         assertEquals(7700.0, p.amount)

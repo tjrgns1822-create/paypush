@@ -22,6 +22,19 @@ const HEADERS = [
 const ALERT_AFTER_HOURS = 24;
 // 권한은 켜져 있는데 이 시간 넘게 알림을 하나도 못 받았으면 경고
 const NO_EVENT_HOURS = 48;
+// 같은 결제가 여러 앱 알림으로 오면 한 줄만 남긴다 (예: 하나Pay 푸시 + 하나카드 문자).
+// 같은 구분·금액·통화이고, 서로 다른 앱에서 이 시간 안에 오면 같은 결제로 본다.
+// 같은 앱에서 온 같은 금액 두 건은 진짜 두 번 결제했을 수 있으니 합치지 않는다.
+const SAME_PAYMENT_MINUTES = 10;
+// 합칠 때 남길 알림: 카드사 앱 > 문자 > 그 밖의 앱(토스·페이 등)
+const CARD_APPS = [
+  'com.hanaskcard.paycla', 'com.shcard.smartpay', 'com.kbcard.cxh.appcard', 'kr.co.samsungcard.mpocket',
+  'com.hyundaicard.appcard', 'com.lcacApp', 'com.wooricard.smartapp', 'nh.smart.nhallonepay', 'kvp.jjy.MispAndroid320',
+];
+const MESSAGE_APPS = ['com.samsung.android.messaging', 'com.google.android.apps.messaging', 'com.kakao.talk'];
+// 걸러 낸 알림은 버리지 않고 이 탭에 남긴다. 진짜 결제가 빠졌는지 여기서 확인할 수 있다.
+const FILTERED_SHEET = '걸러진 알림';
+const RECENT_ROWS = 200;
 // 같은 행이 두 번 들어오지 않도록 최근 이만큼의 ID와 비교한다
 const DEDUP_WINDOW = 2000;
 
@@ -53,18 +66,24 @@ function doPost(e) {
     const sheet = getSheet_();
     const last = sheet.getLastRow();
     const n = Math.min(DEDUP_WINDOW, last - 1);
-    const existing = new Set(
-      n > 0 ? sheet.getRange(last - n + 1, HEADERS.length, n, 1).getValues().map(r => String(r[0])) : []
-    );
+    const idCells = n > 0 ? sheet.getRange(last - n + 1, HEADERS.length, n, 1).getValues().map(r => r[0]) : [];
+
+    // ID 칸에는 합쳐진 알림의 ID가 쉼표로 같이 들어갈 수 있다
+    const existing = new Set();
+    idCells.forEach(c => String(c).split(',').forEach(id => existing.add(id)));
+    const recentStart = Math.max(2, last - RECENT_ROWS + 1);
+    const recent = last >= 2 ? sheet.getRange(recentStart, 1, last - recentStart + 1, HEADERS.length).getValues() : [];
 
     const ids = [];
     const out = [];
+    const changed = {}; // 시트에서 바꿔 쓸 행: 행 번호 → 값
+    const filtered = [];
     rows.forEach(r => {
       if (!r || !r.id) return;
       ids.push(String(r.id));
       if (existing.has(String(r.id))) return;
       existing.add(String(r.id));
-      out.push([
+      const row = [
         r.receivedAt ? new Date(r.receivedAt) : new Date(),
         safe_(r.txTime),
         safe_(r.kind),
@@ -78,11 +97,39 @@ function doPost(e) {
         safe_(r.pkg),
         safe_(r.raw),
         String(r.id),
-      ]);
+      ];
+
+      const match = findSamePayment_(row, recent, recentStart, out, changed);
+      if (!match) {
+        out.push(row);
+        return;
+      }
+      const kept = match.values;
+      let winner = kept;
+      let loser = row;
+      if (priority_(row[COL.pkg]) > priority_(kept[COL.pkg])) {
+        winner = row.slice();
+        loser = kept;
+        // 빈 칸은 먼저 온 알림에서 채운다 (예: 카드 끝자리)
+        winner.forEach((v, i) => { if (v === '' && kept[i] !== '') winner[i] = kept[i]; });
+        winner[COL.receivedAt] = kept[COL.receivedAt];
+      }
+      winner[COL.id] = String(kept[COL.id]) + ',' + String(r.id);
+      if (match.where === 'out') out[match.index] = winner;
+      else changed[match.index] = winner;
+      recentReplace_(recent, recentStart, match, winner);
+      filtered.push([new Date(), '같은 결제로 보고 한 줄로 합침', describe_(winner)].concat(loser));
     });
 
+    Object.keys(changed).forEach(rowNum => {
+      sheet.getRange(Number(rowNum), 1, 1, HEADERS.length).setValues([changed[rowNum]]);
+    });
     if (out.length) {
       sheet.getRange(last + 1, 1, out.length, HEADERS.length).setValues(out);
+    }
+    if (filtered.length) {
+      const fs = getFilteredSheet_();
+      fs.getRange(fs.getLastRow() + 1, 1, filtered.length, filtered[0].length).setValues(filtered);
     }
     // 앱은 ids에 있는 행만 폰에서 지운다 (이미 있던 중복도 받은 것으로 친다)
     return json_({ ok: true, added: out.length, ids: ids });
@@ -132,6 +179,55 @@ function checkHealth() {
     MailApp.sendEmail(to, '[결제알림 수집기] 다시 정상입니다', '앱 신호가 다시 들어오고 있습니다.\n\n시트: ' + url);
     props.deleteProperty('ALERTED');
   }
+}
+
+const COL = { receivedAt: 0, kind: 2, amount: 3, currency: 4, merchant: 5, app: 9, pkg: 10, id: 12 };
+
+function priority_(pkg) {
+  if (CARD_APPS.indexOf(pkg) >= 0) return 3;
+  if (MESSAGE_APPS.indexOf(pkg) >= 0) return 2;
+  return 1;
+}
+
+function isSamePayment_(a, b) {
+  if (!a[COL.pkg] || !b[COL.pkg] || a[COL.pkg] === b[COL.pkg]) return false;
+  if (a[COL.kind] !== b[COL.kind] || a[COL.currency] !== b[COL.currency]) return false;
+  if (a[COL.amount] === '' || Number(a[COL.amount]) !== Number(b[COL.amount])) return false;
+  const gap = Math.abs(new Date(a[COL.receivedAt]) - new Date(b[COL.receivedAt]));
+  return gap <= SAME_PAYMENT_MINUTES * 60000;
+}
+
+/** 이번에 넣을 줄(out)과 시트의 최근 줄에서 같은 결제를 찾는다. 이미 합쳐진 줄은 다시 합치지 않는다. */
+function findSamePayment_(row, recent, recentStart, out, changed) {
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (String(out[i][COL.id]).indexOf(',') < 0 && isSamePayment_(row, out[i])) return { where: 'out', index: i, values: out[i] };
+  }
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const rowNum = recentStart + i;
+    const values = changed[rowNum] || recent[i];
+    if (String(values[COL.id]).indexOf(',') < 0 && isSamePayment_(row, values)) return { where: 'sheet', index: rowNum, values: values };
+  }
+  return null;
+}
+
+function recentReplace_(recent, recentStart, match, winner) {
+  if (match.where === 'sheet') recent[match.index - recentStart] = winner;
+}
+
+function describe_(row) {
+  const t = Utilities.formatDate(new Date(row[COL.receivedAt]), Session.getScriptTimeZone(), 'MM/dd HH:mm');
+  return t + ' ' + row[COL.amount] + '원 ' + row[COL.merchant] + ' (' + row[COL.app] + ')';
+}
+
+function getFilteredSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(FILTERED_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(FILTERED_SHEET);
+    sheet.appendRow(['걸러진 시각', '이유', '남긴 줄'].concat(HEADERS));
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
 }
 
 function doGet() {
