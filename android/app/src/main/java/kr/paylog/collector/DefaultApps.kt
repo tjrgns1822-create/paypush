@@ -54,4 +54,17 @@ object DefaultApps {
     val enabledByDefault: Set<String> = ALL.filter { it.onByDefault }.map { it.pkg }.toSet()
 
     fun label(pkg: String): String? = ALL.firstOrNull { it.pkg == pkg }?.label
+
+    /** 카드사 앱 알림은 "신용(1*2*)"처럼 카드사 이름 없이 오기도 해서, 앱으로 카드사를 알아낸다. */
+    val CARD_BRANDS = mapOf(
+        "com.shcard.smartpay" to "신한카드",
+        "com.kbcard.cxh.appcard" to "KB국민카드",
+        "kr.co.samsungcard.mpocket" to "삼성카드",
+        "com.hyundaicard.appcard" to "현대카드",
+        "com.lcacApp" to "롯데카드",
+        "com.wooricard.smartapp" to "우리카드",
+        "com.hanaskcard.paycla" to "하나카드",
+        "nh.smart.nhallonepay" to "NH농협카드",
+        "kvp.jjy.MispAndroid320" to "BC카드",
+    )
 }

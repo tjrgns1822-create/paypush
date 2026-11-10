@@ -57,7 +57,7 @@ class PaymentListenerService : NotificationListenerService() {
             .put("amount", parsed.amount ?: JSONObject.NULL)
             .put("currency", parsed.currency)
             .put("merchant", parsed.merchant)
-            .put("card", parsed.card)
+            .put("card", withBrand(pkg, parsed.card))
             .put("installment", parsed.installment)
             .put("txTime", parsed.txTime)
             .put("balance", parsed.balance)
@@ -67,6 +67,15 @@ class PaymentListenerService : NotificationListenerService() {
 
         if (PendingStore.get(this).addIfNew(id, row.toString(), System.currentTimeMillis())) {
             UploadJob.schedule(this)
+        }
+    }
+
+    private fun withBrand(pkg: String, card: String): String {
+        val brand = DefaultApps.CARD_BRANDS[pkg] ?: return card
+        return when {
+            card.isEmpty() -> brand
+            Regex("""카드|뱅크|은행|페이|Pay""").containsMatchIn(card) -> card
+            else -> "$brand $card"
         }
     }
 

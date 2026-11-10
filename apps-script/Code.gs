@@ -105,15 +105,10 @@ function doPost(e) {
         return;
       }
       const kept = match.values;
-      let winner = kept;
-      let loser = row;
-      if (priority_(row[COL.pkg]) > priority_(kept[COL.pkg])) {
-        winner = row.slice();
-        loser = kept;
-        // 빈 칸은 먼저 온 알림에서 채운다 (예: 카드 끝자리)
-        winner.forEach((v, i) => { if (v === '' && kept[i] !== '') winner[i] = kept[i]; });
-        winner[COL.receivedAt] = kept[COL.receivedAt];
-      }
+      const newIsBetter = priority_(row[COL.pkg]) > priority_(kept[COL.pkg]);
+      const loser = newIsBetter ? kept : row;
+      const winner = mergeRows_(newIsBetter ? row : kept, loser);
+      winner[COL.receivedAt] = kept[COL.receivedAt];
       winner[COL.id] = String(kept[COL.id]) + ',' + String(r.id);
       if (match.where === 'out') out[match.index] = winner;
       else changed[match.index] = winner;
@@ -181,12 +176,31 @@ function checkHealth() {
   }
 }
 
-const COL = { receivedAt: 0, kind: 2, amount: 3, currency: 4, merchant: 5, app: 9, pkg: 10, id: 12 };
+const COL = { receivedAt: 0, kind: 2, amount: 3, currency: 4, merchant: 5, card: 6, app: 9, pkg: 10, id: 12 };
 
 function priority_(pkg) {
   if (CARD_APPS.indexOf(pkg) >= 0) return 3;
   if (MESSAGE_APPS.indexOf(pkg) >= 0) return 2;
   return 1;
+}
+
+const BRAND = /카드|뱅크|은행|페이|Pay/;
+
+function isBlank_(v) {
+  return String(v).replace(/[\s\u200b\u2068\u2069]/g, '') === '';
+}
+
+/** 남길 줄에 빠진 정보를 겹친 알림에서 채운다. 결제수단은 카드사 이름이 빠져 있으면 붙인다. */
+function mergeRows_(winner, loser) {
+  const merged = winner.slice();
+  merged.forEach((v, i) => { if (isBlank_(v) && !isBlank_(loser[i])) merged[i] = loser[i]; });
+  const card = String(merged[COL.card]);
+  const other = String(loser[COL.card]);
+  if (!BRAND.test(card) && BRAND.test(other)) {
+    const brand = (other.match(/[가-힣A-Za-z]+(?:카드|뱅크|은행|페이|Pay)/) || [other])[0];
+    merged[COL.card] = brand + ' ' + card;
+  }
+  return merged;
 }
 
 function isSamePayment_(a, b) {
